@@ -483,7 +483,7 @@ function ratiosFor(r){
   return S.W>=S.H?[4/3,3/2,1,16/9]:[3/4,4/5,1,9/16];
 }
 /* ---------- reconhecer o que está na cena (no próprio telemóvel, grátis) ---------- */
-const DET={model:null,loading:null,failed:false};
+const DET={model:null,loading:null,failed:false,slow:0};
 const PT_CLS={person:'pessoa',dog:'cão',cat:'gato',bird:'pássaro',horse:'cavalo',sheep:'ovelha',cow:'vaca',car:'carro',bicycle:'bicicleta',motorcycle:'mota',boat:'barco',airplane:'avião',
   bus:'autocarro',train:'comboio',bench:'banco',umbrella:'chapéu de sol',surfboard:'prancha',skateboard:'skate','potted plant':'planta',vase:'jarra',cup:'chávena','wine glass':'copo',
   bottle:'garrafa',book:'livro',clock:'relógio',chair:'cadeira',couch:'sofá',bed:'cama','dining table':'mesa',cake:'bolo',pizza:'pizza',donut:'donut',sandwich:'sanduíche',
@@ -501,7 +501,7 @@ function loadDetector(){
 async function detectOn(src,W,H){ // devolve caixas em frações da imagem
   const m=DET.model;if(!m)return [];
   try{const k=Math.min(1,480/Math.max(W,H)),c=document.createElement('canvas');c.width=Math.round(W*k);c.height=Math.round(H*k);c.getContext('2d').drawImage(src,0,0,c.width,c.height);
-    const r=await m.detect(c,12,.4);
+    const t0=performance.now(),r=await m.detect(c,12,.4);if(performance.now()-t0>2500&&++DET.slow>=2){DET.model=null;DET.failed=true}
     return r.map(d=>({x:d.bbox[0]/c.width,y:d.bbox[1]/c.height,w:d.bbox[2]/c.width,h:d.bbox[3]/c.height,s:d.score,c:d.class})).filter(d=>d.w*d.h<.85)}catch(e){return []}
 }
 // pontuação extra: incluir o assunto inteiro, bem posicionado e com bom tamanho; nunca o cortar a meio
@@ -1332,7 +1332,7 @@ if(LIVE_OK){
 }
 function lensName(l){l=l||'';if(/ultra/i.test(l))return '0,5x';if(/tele/i.test(l))return 'Tele';if(/dual|dupla|triple|tripla/i.test(l))return null;if(/back|tras|rear|environment/i.test(l))return '1x';return null}
 async function openLive(){
-  show('live');geoStart();document.body.classList.add('fs');loadDetector();
+  show('live');document.body.classList.add('fs');
   if(localStorage.getItem('mira-nivel')==='1'&&!LV.level)levelOn(true);LV.guide=localStorage.getItem('mira-guia')||'none';$('lvGuide').textContent='▦ '+GUIDES.find(g=>g[0]===LV.guide)[1];$('lvGuide').setAttribute('aria-pressed',LV.guide!=='none');requestAnimationFrame(drawGuides);
   $('lvMsg').textContent='A abrir a câmara…';
   try{
@@ -1344,8 +1344,9 @@ async function openLive(){
       LV.lenses.sort((a,b)=>['0,5x','1x','Tele'].indexOf(a.n)-['0,5x','1x','Tele'].indexOf(b.n));
       LV.dev=(LV.lenses.find(l=>l.n==='0,5x')||LV.lenses[0]||{}).id||null;
     }
-    await startStream();
-  }catch(e){$('lvMsg').textContent='Não consegui abrir a câmara. Em Definições > Safari > Câmara, escolhe “Permitir”, e volta a abrir a Mira.'}
+    await Promise.race([startStream(),new Promise((r,j)=>setTimeout(()=>j(new Error('tempo')),10000))]);
+    setTimeout(()=>{if(LV.stream)geoStart()},1500);
+  }catch(e){$('lvMsg').textContent=e&&e.message==='tempo'?'A câmara está a demorar. Toca em ✕ e volta a abrir.':'Não consegui abrir a câmara. Em Definições > Safari > Câmara, escolhe “Permitir”, e volta a abrir a Mira.'}
   renderLiveBar();
 }
 async function startStream(){
@@ -1388,7 +1389,6 @@ async function scan(){
   const el=$('lvVid');if(!el.videoWidth||LV.scanning)return;LV.scanning=true;
   $('lvMsg').textContent='A ler a cena…';
   try{
-    await Promise.race([loadDetector(),new Promise(r=>setTimeout(r,DET.loading?2500:0))]);
     const [a,b]=LV.ratio.split(':').map(Number),picks=[];let lastDets=[],moved={dx:0,dy:0},F0=grayFrame();
     for(let k=0;k<3;k++){ // três fotogramas, para não saltar de um lado para o outro
       const vw=el.videoWidth,vh=el.videoHeight,c=document.createElement('canvas'),kk=Math.min(1,480/Math.max(vw,vh));c.width=Math.round(vw*kk);c.height=Math.round(vh*kk);c.getContext('2d').drawImage(el,0,0,c.width,c.height);
