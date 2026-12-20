@@ -245,12 +245,12 @@ body.fs #tabbar,body.sub #tabbar{display:none}
   <canvas id="lvGd"></canvas>
   <div id="lvLevel" class="hide"><i></i></div>
   <div id="lvFlash" class="hide"></div>
-  <div class="lvTop"><button id="lvClose" type="button" class="chip" aria-label="Fechar câmara">✕</button><div class="lvRow" id="lvRatio"></div></div>
+  <div class="lvTop"><button id="lvClose" type="button" class="chip" aria-label="Fechar câmara">✕</button><span id="lvRes" style="font-size:11px;opacity:.7"></span><div class="lvRow" id="lvRatio"></div></div>
   <div class="lvBot">
     <p id="lvMsg"></p>
     <div class="looks" id="lvLooks" style="gap:6px"></div>
     <div class="lvRow hide" id="lvRefRow"><input id="lvRefOp" type="range" min="10" max="85" value="40" aria-label="Transparência da referência" style="width:120px"><button id="lvRefE" type="button" class="chip" aria-pressed="false">Só contornos</button><button id="lvRefX" type="button" class="chip">Tirar referência</button></div>
-    <div class="lvRow"><label class="btn chip" for="lvRefIn" id="lvRefL" aria-pressed="false">◫ Referência<input id="lvRefIn" type="file" accept="image/*"></label><button id="lvGuide" type="button" class="chip" aria-pressed="false">▦ Sem guias</button><button id="lvLvB" type="button" class="chip" aria-pressed="false">— Nível</button></div>
+    <div class="lvRow"><label class="btn chip" for="lvRefIn" id="lvRefL" aria-pressed="false">◫ Referência<input id="lvRefIn" type="file" accept="image/*"></label><button id="lvGuide" type="button" class="chip" aria-pressed="false">▦ Sem guias</button><button id="lvLvB" type="button" class="chip" aria-pressed="false">— Nível</button><label class="btn chip" for="lvNat">📷 Qualidade máxima<input id="lvNat" type="file" accept="image/*" capture="environment"></label></div>
     <div class="lvRow"><div class="lvRow" id="lvLens"></div><button id="lvScan" type="button" class="chip">✦ Procurar</button><button id="lvAuto" type="button" class="chip" aria-pressed="false">Disparo automático</button></div>
     <div class="lvCtl"><button id="lvThumb" type="button" class="hide" aria-label="Editar a última foto"></button><button id="lvShut" type="button" aria-label="Tirar foto" style="grid-column:2"></button><span></span></div>
   </div>
@@ -1349,14 +1349,16 @@ async function openLive(){
   }catch(e){$('lvMsg').textContent=e&&e.message==='tempo'?'A câmara está a demorar. Toca em ✕ e volta a abrir.':'Não consegui abrir a câmara. Em Definições > Safari > Câmara, escolhe “Permitir”, e volta a abrir a Mira.'}
   renderLiveBar();
 }
-async function startStream(){
+async function startStream(keep){
   stopStream();
   const v={width:{ideal:4032},height:{ideal:3024}};
   if(LV.dev)v.deviceId={exact:LV.dev};else v.facingMode='environment';
   LV.stream=await navigator.mediaDevices.getUserMedia({video:v,audio:false});
   const el=$('lvVid');el.srcObject=LV.stream;await el.play().catch(()=>{});
   await new Promise(r=>{if(el.videoWidth)r();else el.addEventListener('loadedmetadata',r,{once:true})});
-  LV.target=null;LV.show=null;LV.prevF=null;setZoom(1);$('lvMsg').textContent='';
+  await maxRes(el);LV.prevF=null;$('lvRes').textContent=`${Math.max(el.videoWidth,el.videoHeight)}×${Math.min(el.videoWidth,el.videoHeight)}`;
+  if(keep){cancelAnimationFrame(LV.raf);LV.raf=requestAnimationFrame(liveLoop);return}
+  LV.target=null;LV.show=null;setZoom(1);$('lvMsg').textContent='';
   cancelAnimationFrame(LV.raf);LV.raf=requestAnimationFrame(liveLoop);
   setTimeout(()=>scan(),700);
 }
@@ -1446,21 +1448,41 @@ function liveLoop(ts){
   $('lvShut').classList.toggle('ready',aligned);
   if(LV.auto&&LV.lock>10&&!LV.busy)shoot();
 }
+async function maxRes(el){ // pede à câmara a maior resolução que ela aceita
+  const tr=LV.stream&&LV.stream.getVideoTracks()[0];if(!tr||!tr.getCapabilities)return;
+  try{const c=tr.getCapabilities();if(!c.width||!c.height||!c.width.max)return;const before=el.videoWidth*el.videoHeight;if(c.width.max*c.height.max<=before*1.05)return;
+    await tr.applyConstraints({width:{ideal:c.width.max},height:{ideal:c.height.max}});
+    await new Promise(r=>{const t=setTimeout(r,1200);el.addEventListener('resize',()=>{clearTimeout(t);r()},{once:true})})}catch(e){}}
+async function grab(){ // a fotografia em si: takePhoto quando o navegador deixa (resolução total), senão o fotograma do vídeo
+  const el=$('lvVid'),tr=LV.stream&&LV.stream.getVideoTracks()[0];
+  if(window.ImageCapture&&tr){try{const b=await new ImageCapture(tr).takePhoto(),bm=await createImageBitmap(b);if(bm.width>=el.videoWidth){const c=document.createElement('canvas');c.width=bm.width;c.height=bm.height;c.getContext('2d').drawImage(bm,0,0);return c}}catch(e){}}
+  const c=document.createElement('canvas');c.width=el.videoWidth;c.height=el.videoHeight;c.getContext('2d').drawImage(el,0,0);return c}
+const LENS_K=1.9; // a lente principal vê ~1,9x mais perto do que a 0,5x
 async function shoot(){
   if(LV.busy)return;const el=$('lvVid');if(!el.videoWidth)return;LV.busy=true;
   $('lvFlash').classList.remove('hide');setTimeout(()=>$('lvFlash').classList.add('hide'),120);
-  const vw=el.videoWidth,vh=el.videoHeight,T0=LV.target||{x:0,y:0,w:1,h:1},T={w:Math.min(1,T0.w),h:Math.min(1,T0.h)};T.x=Math.min(1-T.w,Math.max(0,T0.x));T.y=Math.min(1-T.h,Math.max(0,T0.y));
-  const full=document.createElement('canvas');full.width=vw;full.height=vh;full.getContext('2d').drawImage(el,0,0);
+  const T0=LV.target||{x:0,y:0,w:1,h:1};let T={w:Math.min(1,T0.w),h:Math.min(1,T0.h)};T.x=Math.min(1-T.w,Math.max(0,T0.x));T.y=Math.min(1-T.h,Math.max(0,T0.y));
+  let full;const cur=LV.lenses.find(l=>l.id===LV.dev),main=LV.lenses.find(l=>l.n==='1x');
+  const cx=T.x+T.w/2,cy=T.y+T.h/2,fits=Math.abs(cx-.5)+T.w/2<=.5/LENS_K*1.0&&Math.abs(cy-.5)+T.h/2<=.5/LENS_K*1.0;
+  if(cur&&cur.n==='0,5x'&&main&&fits){ // recorte pequeno: tirar com a lente principal, com muito mais detalhe
+    const back=LV.dev;$('lvMsg').textContent='Não mexas… a usar a lente principal.';
+    try{LV.dev=main.id;await startStream(true);await new Promise(r=>setTimeout(r,700));full=await grab();
+      const m=.04,w=Math.min(1,T.w*LENS_K*(1+m)),h=Math.min(1,T.h*LENS_K*(1+m));T={w,h,x:Math.min(1-w,Math.max(0,(cx-.5)*LENS_K+.5-w/2)),y:Math.min(1-h,Math.max(0,(cy-.5)*LENS_K+.5-h/2))}}
+    catch(e){full=null}
+    LV.dev=back;if(full)startStream(true).catch(()=>{});else await startStream(true).catch(()=>{});
+  }
+  if(!full)full=await grab();const vw=full.width,vh=full.height;
   const c=document.createElement('canvas');c.width=Math.round(T.w*vw);c.height=Math.round(T.h*vh);
   c.getContext('2d').drawImage(full,Math.round(T.x*vw),Math.round(T.y*vh),c.width,c.height,0,0,c.width,c.height);
   if(LV.look!=='orig')process(c,LV.look,ADJ0(),FX0());
-  const blob=await new Promise(r=>c.toBlob(r,'image/jpeg',.93));
+  const blob=await new Promise(r=>c.toBlob(r,'image/jpeg',.95));
   await albumAdd(blob,c,GEO&&localStorage.getItem('mira-geo')!=='0'?{geo:{...GEO}}:null);
   LV.last={full,box:{x:T.x*vw,y:T.y*vh,w:T.w*vw,h:T.h*vh},blob};
   const th=$('lvThumb');th.style.backgroundImage=`url(${URL.createObjectURL(blob)})`;th.classList.remove('hide');
   toast('Guardada no Álbum');LV.lock=-40;LV.busy=false;
 }
 $('lvClose').addEventListener('click',closeLive);
+$('lvNat').addEventListener('change',e=>{const f=e.target.files[0];e.target.value='';if(!f)return;closeLive();loadFile(f)});
 $('lvShut').addEventListener('click',shoot);
 $('lvScan').addEventListener('click',scan);
 $('lvLooks').addEventListener('click',e=>{const b=e.target.closest('[data-lk]');if(!b)return;LV.look=b.dataset.lk;for(const x of $('lvLooks').children)x.setAttribute('aria-pressed',x===b)});
