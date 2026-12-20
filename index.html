@@ -1489,7 +1489,43 @@ async function shoot(){
   toast('Guardada no Álbum');LV.lock=-40;LV.busy=false;
 }
 $('lvClose').addEventListener('click',closeLive);
-$('lvNat').addEventListener('change',e=>{const f=e.target.files[0];e.target.value='';if(!f)return;closeLive();loadFile(f)});
+/* ---------- Qualidade máxima: a foto da câmara do iPhone volta já recortada no sítio escolhido ---------- */
+function grayOf(src,w,h,sx=0,sy=0,sw,sh){const c=document.createElement('canvas');c.width=w;c.height=h;const x=c.getContext('2d',{willReadFrequently:true});
+  if(sw)x.drawImage(src,sx,sy,sw,sh,0,0,w,h);else x.drawImage(src,0,0,w,h);const d=x.getImageData(0,0,w,h).data,g=new Float32Array(w*h);for(let i=0;i<g.length;i++)g[i]=.299*d[i*4]+.587*d[i*4+1]+.114*d[i*4+2];return g}
+$('lvNat').addEventListener('click',()=>{const el=$('lvVid');if(!el.videoWidth||!LV.target){LV.nat=null;return}
+  const RW=360,RH=Math.round(RW*el.videoHeight/el.videoWidth),c=document.createElement('canvas');c.width=RW;c.height=RH;c.getContext('2d').drawImage(el,0,0,RW,RH);
+  const cur=LV.lenses.find(l=>l.id===LV.dev);LV.nat={ref:c,box:{...LV.target},r0:cur&&cur.n==='0,5x'?LENS_K:1}});
+function findBox(bmp,nat){ // procura, na foto grande, o pedaço que estava dentro do retângulo (várias escalas)
+  const ref=nat.ref,RW=ref.width,RH=ref.height,b=nat.box,PW=240,PH=Math.round(PW*bmp.height/bmp.width),P=grayOf(bmp,PW,PH);
+  const m=.25,cx0=Math.max(0,b.x-b.w*m),cy0=Math.max(0,b.y-b.h*m),cx1=Math.min(1,b.x+b.w*(1+m)),cy1=Math.min(1,b.y+b.h*(1+m));
+  let best={s:-2,e:-9};
+  for(let r=.6;r<=3.6;r*=1.07){const k=r*PW/RW,tw=Math.round((cx1-cx0)*RW*k),th=Math.round((cy1-cy0)*RH*k);if(tw<14||th<14||tw>PW||th>PH)continue;
+    const T=grayOf(ref,tw,th,cx0*RW,cy0*RH,(cx1-cx0)*RW,(cy1-cy0)*RH);let mt=0;const idx=[];for(let y=0;y<th;y+=2)for(let x=0;x<tw;x+=2){idx.push(y*tw+x);mt+=T[y*tw+x]}mt/=idx.length;
+    let vt=0;for(const i of idx)vt+=(T[i]-mt)**2;if(vt<1e-3)continue;
+    const off=idx.map(i=>(Math.floor(i/tw))*PW+i%tw),tv=idx.map(i=>T[i]-mt);
+    const sc=(ox,oy)=>{let mp=0;const base=oy*PW+ox;for(const o of off)mp+=P[base+o];mp/=off.length;let num=0,vp=0;for(let j=0;j<off.length;j++){const d=P[base+off[j]]-mp;num+=d*tv[j];vp+=d*d}return vp<1e-3?-1:num/Math.sqrt(vp*vt)};
+    const pen=.07*Math.abs(Math.log(r/(nat.r0||1.9)));
+    for(let oy=0;oy<=PH-th;oy+=3)for(let ox=0;ox<=PW-tw;ox+=3){const s=sc(ox,oy);if(s-pen>best.e){best={s,e:s-pen,ox,oy,tw,th,r}}}
+  }
+  if(best.s<0)return null;
+  const fx=best.ox/PW,fy=best.oy/PH,fw=best.tw/PW,fh=best.th/PH,sx=fw/(cx1-cx0),sy=fh/(cy1-cy0);
+  return {x:fx+(b.x-cx0)*sx,y:fy+(b.y-cy0)*sy,w:b.w*sx,h:b.h*sy,s:best.s}}
+$('lvNat').addEventListener('change',async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;const nat=LV.nat;LV.nat=null;
+  if(!nat){closeLive();loadFile(f);return}
+  stopStream();busy('A recortar no sítio certo…');
+  try{const buf=await f.arrayBuffer(),bmp=await createImageBitmap(new Blob([buf],{type:f.type||'image/jpeg'}));
+    const fb=findBox(bmp,nat);
+    if(!fb||fb.s<.6){busy(false);closeLive();toast('Não consegui encontrar o sítio. Escolhe o enquadramento.');S.exif=readExif(buf);setImage(bmp);return}
+    const W=bmp.width,H=bmp.height,w=Math.min(1,fb.w),h=Math.min(1,fb.h),x0=Math.min(1-w,Math.max(0,fb.x)),y0=Math.min(1-h,Math.max(0,fb.y));
+    S.fromLive=true;S.img=bmp;S.W=W;S.H=H;S.exif=readExif(buf);if(!S.exif.date)S.exif.dateObj=new Date();S.straight=false;
+    S.cands=[{x:x0*W,y:y0*H,w:w*W,h:h*H,R:w*W/(h*H),v:1,label:'Melhor foto'}];S.sel=0;S.crop={...S.cands[0]};
+    const c=cropTo(4096);if(LV.look!=='orig')process(c,LV.look,ADJ0(),FX0());S.look=LV.look;
+    const blob=await new Promise(r=>c.toBlob(r,'image/jpeg',.95));
+    await albumAdd(blob,c,S.exif.gps?{geo:S.exif.gps}:(GEO?{geo:{...GEO}}:null));
+    busy(false);geoStop();removeEventListener('devicemotion',onMotion);LV.level=false;document.body.classList.remove('fs');show('edit');histReset();buildLooks();renderEdit();$('exifTxt').textContent='';
+    toast(`Guardada já recortada (${c.width}×${c.height})`)}
+  catch(er){busy(false);closeLive();loadFile(f)}});
+
 $('lvShut').addEventListener('click',shoot);
 $('lvScan').addEventListener('click',scan);
 $('lvLooks').addEventListener('click',e=>{const b=e.target.closest('[data-lk]');if(!b)return;LV.look=b.dataset.lk;for(const x of $('lvLooks').children)x.setAttribute('aria-pressed',x===b)});
