@@ -378,8 +378,9 @@ $('dlgX').addEventListener('click',()=>{$('dlg').classList.add('hide');$('dlgVid
 // mapa de saliência: cor distinta (tipo "frequency-tuned") + detalhe (arestas), numa versão pequena da imagem
 function analyse(){
   busy('A ler a cena…');
-  setTimeout(()=>{
-    const A=salFrom(S.img,S.W,S.H,300);S.sal=A.sal;S.hz=A.hz;
+  setTimeout(async()=>{
+    const A=salFrom(S.img,S.W,S.H,300);S.sal=A.sal;S.hz=A.hz;S.det=[];
+    if(!window.claude){await Promise.race([loadDetector(),new Promise(r=>setTimeout(r,4000))]);S.det=await detectOn(S.img,S.W,S.H)}
     suggest();busy(false);aiSuggest();
   },30);
 }
@@ -450,6 +451,39 @@ function ratiosFor(r){
   if(r!=='auto'){const[a,b]=r.split(':').map(Number);return[a/b]}
   return S.W>=S.H?[4/3,3/2,1,16/9]:[3/4,4/5,1,9/16];
 }
+/* ---------- reconhecer o que está na cena (no próprio telemóvel, grátis) ---------- */
+const DET={model:null,loading:null,failed:false};
+const PT_CLS={person:'pessoa',dog:'cão',cat:'gato',bird:'pássaro',horse:'cavalo',sheep:'ovelha',cow:'vaca',car:'carro',bicycle:'bicicleta',motorcycle:'mota',boat:'barco',airplane:'avião',
+  bus:'autocarro',train:'comboio',bench:'banco',umbrella:'chapéu de sol',surfboard:'prancha',skateboard:'skate','potted plant':'planta',vase:'jarra',cup:'chávena','wine glass':'copo',
+  bottle:'garrafa',book:'livro',clock:'relógio',chair:'cadeira',couch:'sofá',bed:'cama','dining table':'mesa',cake:'bolo',pizza:'pizza',donut:'donut',sandwich:'sanduíche',
+  banana:'banana',apple:'maçã',orange:'laranja',kite:'papagaio','sports ball':'bola',teddy:'peluche','teddy bear':'peluche',bird2:'pássaro',giraffe:'girafa',elephant:'elefante',zebra:'zebra',bear:'urso'};
+const CLS_W=c=>c==='person'?1.3:/dog|cat|bird|horse|sheep|cow|giraffe|elephant|zebra|bear/.test(c)?1.15:/car|bicycle|motorcycle|boat|airplane|train|bus/.test(c)?.9:.7;
+function loadScript(src){return new Promise((r,j)=>{const s=document.createElement('script');s.src=src;s.crossOrigin='anonymous';s.onload=r;s.onerror=j;document.head.append(s)})}
+function loadDetector(){
+  if(DET.model||DET.failed||window.claude)return Promise.resolve(DET.model);
+  if(!DET.loading)DET.loading=(async()=>{try{
+      if(!window.tf)await loadScript('https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js');
+      if(!window.cocoSsd)await loadScript('https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js');
+      DET.model=await window.cocoSsd.load({base:'lite_mobilenet_v2'});return DET.model}catch(e){DET.failed=true;return null}})();
+  return DET.loading;
+}
+async function detectOn(src,W,H){ // devolve caixas em frações da imagem
+  const m=DET.model;if(!m)return [];
+  try{const k=Math.min(1,480/Math.max(W,H)),c=document.createElement('canvas');c.width=Math.round(W*k);c.height=Math.round(H*k);c.getContext('2d').drawImage(src,0,0,c.width,c.height);
+    const r=await m.detect(c,12,.4);
+    return r.map(d=>({x:d.bbox[0]/c.width,y:d.bbox[1]/c.height,w:d.bbox[2]/c.width,h:d.bbox[3]/c.height,s:d.score,c:d.class})).filter(d=>d.w*d.h<.85)}catch(e){return []}
+}
+// pontuação extra: incluir o assunto inteiro, bem posicionado e com bom tamanho; nunca o cortar a meio
+function detScore(x0,y0,x1,y1,w,h,dets){
+  if(!dets||!dets.length)return 0;let sc=0;const bx0=x0/w,by0=y0/h,bx1=x1/w,by1=y1/h,ba=(bx1-bx0)*(by1-by0);
+  for(const d of dets){const ix=Math.max(0,Math.min(bx1,d.x+d.w)-Math.max(bx0,d.x)),iy=Math.max(0,Math.min(by1,d.y+d.h)-Math.max(by0,d.y)),ov=ix*iy/(d.w*d.h||1),wt=d.s*CLS_W(d.c);
+    if(ov>.92){const ar=d.w*d.h/ba,fit=Math.exp(-Math.pow((ar-.22)/.22,2));
+      const cx=(d.x+d.w/2-bx0)/(bx1-bx0),cy=(d.y+d.h*.4-by0)/(by1-by0);let tp=9;for(const px of[1/3,.5,2/3])for(const py of[1/3,.5,2/3])tp=Math.min(tp,Math.hypot(cx-px,cy-py));
+      sc+=wt*(.8+1.2*fit+.8*Math.exp(-tp*tp/.01))}
+    else if(ov>.08)sc-=wt*2.2*ov;}
+  return sc;
+}
+
 function scoreBox(x0,y0,x1,y1,A){
   const {w,h,I,IX,IY}=A.sal,HZ=A.hz,tot=rs(I,w,0,0,w,h)||1;
   const bw=x1-x0,bh=y1-y0,area=bw*bh/(w*h);
@@ -467,7 +501,7 @@ function scoreBox(x0,y0,x1,y1,A){
   // horizonte nos terços
   let hz=0;
   if(HZ){const hy=(HZ.y*h-y0)/bh;if(hy>.05&&hy<.95)hz=Math.exp(-Math.pow(Math.min(Math.abs(hy-1/3),Math.abs(hy-2/3)),2)/.004)-.5*Math.exp(-Math.pow(hy-.5,2)/.003)}
-  return .8*Math.pow(mass,.8)+.9*Math.log(1+dens)+.9*thirds-1.1*cut+.2*hz-.6*Math.max(0,area-.55);
+  return .8*Math.pow(mass,.8)+.9*Math.log(1+dens)+.9*thirds-1.1*cut+.2*hz-.6*Math.max(0,area-.55)+(A.det?1.4*detScore(x0,y0,x1,y1,w,h,A.det):0);
 }
 function bestBoxes(A,ratios,st0=.03){
   const {w,h}=A.sal,out=[];
@@ -490,7 +524,7 @@ function bestBoxes(A,ratios,st0=.03){
   return pick;
 }
 function suggest(){
-  const pick=bestBoxes({sal:S.sal,hz:S.hz},ratiosFor(S.ratio)),k=S.W/S.sal.w;
+  const pick=bestBoxes({sal:S.sal,hz:S.hz,det:S.det},ratiosFor(S.ratio)),k=S.W/S.sal.w;
   S.cands=pick.map(c=>({x:c.x*k,y:c.y*k,w:c.w*k,h:c.h*k,R:c.R,v:c.v}));
   if(!S.cands.length)S.cands=[{x:0,y:0,w:S.W,h:S.H,R:S.W/S.H,v:0}];
   S.sel=0;S.crop={...S.cands[0]};
@@ -1158,7 +1192,7 @@ if(LIVE_OK){
 }
 function lensName(l){l=l||'';if(/ultra/i.test(l))return '0,5x';if(/tele/i.test(l))return 'Tele';if(/dual|dupla|triple|tripla/i.test(l))return null;if(/back|tras|rear|environment/i.test(l))return '1x';return null}
 async function openLive(){
-  show('live');geoStart();document.body.classList.add('fs');
+  show('live');geoStart();document.body.classList.add('fs');loadDetector();
   $('lvMsg').textContent='A abrir a câmara…';
   try{
     if(!LV.lenses.length){
@@ -1180,7 +1214,7 @@ async function startStream(){
   LV.stream=await navigator.mediaDevices.getUserMedia({video:v,audio:false});
   const el=$('lvVid');el.srcObject=LV.stream;await el.play().catch(()=>{});
   await new Promise(r=>{if(el.videoWidth)r();else el.addEventListener('loadedmetadata',r,{once:true})});
-  LV.target=null;LV.tpl=null;setZoom(1);$('lvMsg').textContent='';
+  LV.target=null;LV.show=null;LV.prevF=null;setZoom(1);$('lvMsg').textContent='';
   cancelAnimationFrame(LV.raf);LV.raf=requestAnimationFrame(liveLoop);
   setTimeout(()=>scan(),700);
 }
@@ -1199,31 +1233,39 @@ function geo(){const el=$('lvVid'),vw=el.videoWidth,vh=el.videoHeight,sw=el.clie
 const TW=160;const tcv=document.createElement('canvas'),tctx=tcv.getContext('2d',{willReadFrequently:true});
 function grayFrame(){const el=$('lvVid'),h=Math.round(TW*el.videoHeight/el.videoWidth);tcv.width=TW;tcv.height=h;tctx.drawImage(el,0,0,TW,h);
   const d=tctx.getImageData(0,0,TW,h).data,g=new Uint8Array(TW*h);for(let i=0;i<g.length;i++)g[i]=(d[i*4]*77+d[i*4+1]*150+d[i*4+2]*29)>>8;return {g,w:TW,h}}
-function makeTpl(F,b){ // modelo do centro do alvo (até 40 px)
-  const cx=(b.x+b.w/2)*F.w,cy=(b.y+b.h/2)*F.h,s=Math.max(10,Math.min(40,Math.round(Math.min(b.w*F.w,b.h*F.h)*.8)));
-  const x0=Math.round(cx-s/2),y0=Math.round(cy-s/2),t=new Int16Array(s*s);let m=0;
-  for(let y=0;y<s;y++)for(let x=0;x<s;x++){const v=F.g[Math.min(F.h-1,Math.max(0,y0+y))*F.w+Math.min(F.w-1,Math.max(0,x0+x))];t[y*s+x]=v;m+=v}
-  m/=s*s;for(let i=0;i<t.length;i++)t[i]-=m;return {t,s,x:x0,y:y0}}
-function track(F){ // procura o modelo perto da última posição (soma das diferenças absolutas)
-  const T=LV.tpl,R=18;let best=1e18,bx=T.x,by=T.y;
-  for(let dy=-R;dy<=R;dy+=2)for(let dx=-R;dx<=R;dx+=2){const x0=T.x+dx,y0=T.y+dy;if(x0<0||y0<0||x0+T.s>F.w||y0+T.s>F.h)continue;
-    let m=0;for(let y=0;y<T.s;y+=2)for(let x=0;x<T.s;x+=2)m+=F.g[(y0+y)*F.w+x0+x];m/=Math.ceil(T.s/2)**2;
-    let sad=0;for(let y=0;y<T.s&&sad<best;y+=2)for(let x=0;x<T.s;x+=2)sad+=Math.abs(F.g[(y0+y)*F.w+x0+x]-m-T.t[y*T.s+x]);
-    if(sad<best){best=sad;bx=x0;by=y0}}
-  // afinar à volta do melhor
-  const ddx=bx-T.x,ddy=by-T.y;T.x=bx;T.y=by;
-  return {dx:ddx/F.w,dy:ddy/F.h,q:best/(Math.ceil(T.s/2)**2)}}
-function scan(){
-  const el=$('lvVid');if(!el.videoWidth)return;
-  const [a,b]=LV.ratio.split(':').map(Number);
-  const A=salFrom(el,el.videoWidth,el.videoHeight,220);
-  const pick=bestBoxes(A,[a/b],.04);
-  const c=pick[0];if(!c){toast('Não encontrei nada interessante. Mexe um pouco e tenta outra vez.');return}
-  const W=A.sal.w,H=A.sal.h;
-  LV.target={x:c.x/W,y:c.y/H,w:c.w/W,h:c.h/H};LV.hz=A.hz;
-  LV.tpl=makeTpl(grayFrame(),LV.target);LV.lock=0;setZoom(1);
-  $('lvMsg').textContent='Encontrei a melhor foto. Aponta para o retângulo.';
+// Seguir o alvo: mede quanto a imagem inteira se mexeu entre dois fotogramas (o telemóvel a rodar),
+// primeiro numa versão pequena e depois afinada. Funciona mesmo quando o alvo é céu liso.
+function shrink(F){const w=F.w>>1,h=F.h>>1,g=new Uint8Array(w*h);for(let y=0;y<h;y++)for(let x=0;x<w;x++){const i=(y*2)*F.w+x*2;g[y*w+x]=(F.g[i]+F.g[i+1]+F.g[i+F.w]+F.g[i+F.w+1])>>2}return {g,w,h}}
+function sadShift(A,B,cx,cy,R,step){ // melhor (dx,dy) tal que B(x+dx) ≈ A(x)
+  const m=Math.ceil(R+1)+2;let best=1e18,bx=cx,by=cy,second=1e18;
+  for(let dy=cy-R;dy<=cy+R;dy++)for(let dx=cx-R;dx<=cx+R;dx++){let s=0,n=0;
+    for(let y=m+Math.abs(cy);y<A.h-m-Math.abs(cy);y+=step)for(let x=m+Math.abs(cx);x<A.w-m-Math.abs(cx);x+=step){const yy=y+dy,xx=x+dx;if(yy<0||xx<0||yy>=B.h||xx>=B.w)continue;s+=Math.abs(A.g[y*A.w+x]-B.g[yy*B.w+xx]);n++}
+    s/=n||1;if(s<best){second=best;best=s;bx=dx;by=dy}else if(s<second)second=s}
+  return {dx:bx,dy:by,best,second}}
+function motion(P,C,pv){pv=pv||{x:0,y:0};const a=sadShift(P,C,pv.x,pv.y,10,2),b=sadShift(P,C,a.dx,a.dy,1,1);return {dx:b.dx/C.w,dy:b.dy/C.h,px:b.dx,py:b.dy,q:b.best}}
+async function scan(){
+  const el=$('lvVid');if(!el.videoWidth||LV.scanning)return;LV.scanning=true;
+  $('lvMsg').textContent='A ler a cena…';
+  try{
+    await Promise.race([loadDetector(),new Promise(r=>setTimeout(r,DET.loading?2500:0))]);
+    const [a,b]=LV.ratio.split(':').map(Number),picks=[];let lastDets=[],moved={dx:0,dy:0},F0=grayFrame();
+    for(let k=0;k<3;k++){ // três fotogramas, para não saltar de um lado para o outro
+      const vw=el.videoWidth,vh=el.videoHeight,c=document.createElement('canvas'),kk=Math.min(1,480/Math.max(vw,vh));c.width=Math.round(vw*kk);c.height=Math.round(vh*kk);c.getContext('2d').drawImage(el,0,0,c.width,c.height);
+      const F=grayFrame(),mv=motion(F0,F);moved.dx+=mv.dx;moved.dy+=mv.dy;F0=F;
+      const A=salFrom(c,c.width,c.height,220);A.det=await detectOn(c,c.width,c.height);lastDets=A.det;
+      const p=bestBoxes(A,[a/b],.035)[0];if(p)picks.push({x:p.x/A.sal.w-moved.dx,y:p.y/A.sal.h-moved.dy,w:p.w/A.sal.w,h:p.h/A.sal.h,hz:A.hz});
+      if(k<2)await new Promise(r=>setTimeout(r,160));
+    }
+    if(!picks.length){toast('Não encontrei nada interessante. Mexe um pouco e tenta outra vez.');return}
+    const med=k=>picks.map(p=>p[k]).sort((x,y)=>x-y)[picks.length>>1];
+    const t={x:med('x')+moved.dx,y:med('y')+moved.dy,w:med('w'),h:med('h')};
+    LV.target=t;LV.show={...t};LV.hz=picks[picks.length-1].hz;LV.prevF=grayFrame();LV.vel=null;LV.lock=0;setZoom(1);
+    const subj=lastDets.filter(d=>d.x>=t.x-.02&&d.y>=t.y-.02&&d.x+d.w<=t.x+t.w+.02&&d.y+d.h<=t.y+t.h+.02).sort((p,q)=>q.s*CLS_W(q.c)-p.s*CLS_W(p.c))[0];
+    LV.subj=subj?(PT_CLS[subj.c]||''):'';
+    $('lvMsg').textContent=LV.subj?`Encontrei a melhor foto: ${LV.subj}. Aponta para o retângulo.`:'Encontrei a melhor foto. Aponta para o retângulo.';
+  }finally{LV.scanning=false}
 }
+
 function setZoom(z){LV.zoom=z;const t=`scale(${z})`;$('lvVid').style.transform=t;$('lvOv').style.transform=t;$('lvPrev').style.transform=t}
 function drawPrev(){const el=$('lvVid'),pc=$('lvPrev');if(LV.look==='orig'||!el.videoWidth){pc.classList.add('hide');return}
   const k=Math.min(1,900/Math.max(el.videoWidth,el.videoHeight)),w=Math.round(el.videoWidth*k),h=Math.round(el.videoHeight*k);
@@ -1240,10 +1282,12 @@ function liveLoop(ts){
   if(LV.hz){x.strokeStyle='rgba(127,211,255,.8)';x.setLineDash([6,6]);x.lineWidth=2;const y=G.oy+LV.hz.y*G.vh*G.k,t=Math.tan(LV.hz.a*Math.PI/180);
     x.beginPath();x.moveTo(0,y-t*G.sw/2);x.lineTo(G.sw,y+t*G.sw/2);x.stroke();x.setLineDash([])}
   if(!LV.target)return;
-  const F=grayFrame(),m=track(F);
-  if(m.q>38){LV.lost=(LV.lost||0)+1;if(LV.lost>12){LV.target=null;setZoom(1);$('lvMsg').textContent='Perdi o alvo. Toca em ✦ para procurar de novo.';return}}else LV.lost=0;
-  const T=LV.target;T.x+=m.dx;T.y+=m.dy;
-  const bx=G.ox+T.x*G.vw*G.k,by=G.oy+T.y*G.vh*G.k,bw=T.w*G.vw*G.k,bh=T.h*G.vh*G.k;
+  const F=grayFrame();if(!LV.prevF||LV.prevF.h!==F.h)LV.prevF=F;
+  const m=motion(LV.prevF,F,LV.vel);LV.prevF=F;LV.vel=m.q<60?{x:Math.round(m.px*.7),y:Math.round(m.py*.7)}:null;
+  const T=LV.target;if(m.q<60){T.x+=m.dx;T.y+=m.dy}
+  T.x=Math.min(1.5,Math.max(-1.5,T.x));T.y=Math.min(1.5,Math.max(-1.5,T.y));
+  const S2=LV.show||(LV.show={...T});for(const k of['x','y','w','h'])S2[k]+=(T[k]-S2[k])*.55;
+  const bx=G.ox+S2.x*G.vw*G.k,by=G.oy+S2.y*G.vh*G.k,bw=S2.w*G.vw*G.k,bh=S2.h*G.vh*G.k;
   const cx=(bx+bw/2)/G.sw-.5,cy=(by+bh/2)/G.sh-.5,off=Math.hypot(cx,cy);
   const aligned=off<.06;LV.lock=aligned?LV.lock+1:0;
   // zoom automático quando o alvo está no centro
@@ -1264,7 +1308,7 @@ function liveLoop(ts){
 async function shoot(){
   if(LV.busy)return;const el=$('lvVid');if(!el.videoWidth)return;LV.busy=true;
   $('lvFlash').classList.remove('hide');setTimeout(()=>$('lvFlash').classList.add('hide'),120);
-  const vw=el.videoWidth,vh=el.videoHeight,T=LV.target||{x:0,y:0,w:1,h:1};
+  const vw=el.videoWidth,vh=el.videoHeight,T0=LV.target||{x:0,y:0,w:1,h:1},T={w:Math.min(1,T0.w),h:Math.min(1,T0.h)};T.x=Math.min(1-T.w,Math.max(0,T0.x));T.y=Math.min(1-T.h,Math.max(0,T0.y));
   const full=document.createElement('canvas');full.width=vw;full.height=vh;full.getContext('2d').drawImage(el,0,0);
   const c=document.createElement('canvas');c.width=Math.round(T.w*vw);c.height=Math.round(T.h*vh);
   c.getContext('2d').drawImage(full,Math.round(T.x*vw),Math.round(T.y*vh),c.width,c.height,0,0,c.width,c.height);
@@ -1286,7 +1330,7 @@ $('lvOv').addEventListener('click',e=>{ // tocar num sítio: escolher tu o alvo
   const G=geo(),px=(e.clientX-innerWidth/2)/LV.zoom+G.sw/2,py=(e.clientY-innerHeight/2)/LV.zoom+G.sh/2;
   const fx=(px-G.ox)/(G.vw*G.k),fy=(py-G.oy)/(G.vh*G.k),[a,b]=LV.ratio.split(':').map(Number);
   let w=.35,h=w*G.vw/G.vh/(a/b);if(h>.9){h=.9;w=h*(a/b)*G.vh/G.vw}
-  LV.target={x:Math.min(1-w,Math.max(0,fx-w/2)),y:Math.min(1-h,Math.max(0,fy-h/2)),w,h};LV.tpl=makeTpl(grayFrame(),LV.target);LV.lock=0;
+  LV.target={x:Math.min(1-w,Math.max(0,fx-w/2)),y:Math.min(1-h,Math.max(0,fy-h/2)),w,h};LV.show={...LV.target};LV.prevF=grayFrame();LV.vel=null;LV.lock=0;$('lvMsg').textContent='Alvo escolhido por ti.';
 });
 $('lvThumb').addEventListener('click',()=>{ // editar a última foto
   if(!LV.last)return;stopStream();S.fromLive=true;document.body.classList.remove('fs');
