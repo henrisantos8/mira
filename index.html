@@ -1296,7 +1296,8 @@ $('lvThumb').addEventListener('click',()=>{ // editar a última foto
 });
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&LV.stream)stopStream();else if(!document.hidden&&!$('live').classList.contains('hide'))startStream().catch(()=>{})});
 
-if(!window.claude&&'serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(()=>{});
+if(!window.claude&&'serviceWorker' in navigator&&location.protocol==='https:'){navigator.serviceWorker.register('sw.js',{updateViaCache:'none'}).then(r=>r.update()).catch(()=>{});
+  let rl=false;navigator.serviceWorker.addEventListener('controllerchange',()=>{if(rl||sessionStorage.getItem('mira-rl'))return;rl=true;try{sessionStorage.setItem('mira-rl','1')}catch(e){}location.reload()})}
 if(!window.claude&&!(navigator.standalone||matchMedia('(display-mode: standalone)').matches)&&/iPhone|iPad/.test(navigator.userAgent))$('installTip').classList.remove('hide');
 /* ================= v4: navegação, fotos por dia, álbuns, sítios, Pede à Mira ================= */
 function dayName(t){const d=new Date(t),n=new Date(),y=new Date(Date.now()-864e5);if(d.toDateString()===n.toDateString())return 'Hoje';if(d.toDateString()===y.toDateString())return 'Ontem';
