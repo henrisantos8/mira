@@ -1492,9 +1492,10 @@ $('lvClose').addEventListener('click',closeLive);
 /* ---------- Qualidade máxima: a foto da câmara do iPhone volta já recortada no sítio escolhido ---------- */
 function grayOf(src,w,h,sx=0,sy=0,sw,sh){const c=document.createElement('canvas');c.width=w;c.height=h;const x=c.getContext('2d',{willReadFrequently:true});
   if(sw)x.drawImage(src,sx,sy,sw,sh,0,0,w,h);else x.drawImage(src,0,0,w,h);const d=x.getImageData(0,0,w,h).data,g=new Float32Array(w*h);for(let i=0;i<g.length;i++)g[i]=.299*d[i*4]+.587*d[i*4+1]+.114*d[i*4+2];return g}
-$('lvNat').addEventListener('click',()=>{const el=$('lvVid');if(!el.videoWidth||!LV.target){LV.nat=null;return}
+$('lvNat').addEventListener('click',()=>{const el=$('lvVid');if(!el.videoWidth||!LV.target){LV.nat=null;LV.natOpen=true;setTimeout(()=>stopStream(),300);return}
   const RW=360,RH=Math.round(RW*el.videoHeight/el.videoWidth),c=document.createElement('canvas');c.width=RW;c.height=RH;c.getContext('2d').drawImage(el,0,0,RW,RH);
-  const cur=LV.lenses.find(l=>l.id===LV.dev);LV.nat={ref:c,box:{...LV.target},r0:cur&&cur.n==='0,5x'?LENS_K:1}});
+  const cur=LV.lenses.find(l=>l.id===LV.dev);LV.nat={ref:c,box:{...LV.target},r0:cur&&cur.n==='0,5x'?LENS_K:1};
+  LV.natOpen=true;setTimeout(()=>stopStream(),300)}); // larga a câmara da Mira para a do iPhone ter a memória toda
 function findBox(bmp,nat){ // procura, na foto grande, o pedaço que estava dentro do retângulo (várias escalas)
   const ref=nat.ref,RW=ref.width,RH=ref.height,b=nat.box,PW=240,PH=Math.round(PW*bmp.height/bmp.width),P=grayOf(bmp,PW,PH);
   const m=.25,cx0=Math.max(0,b.x-b.w*m),cy0=Math.max(0,b.y-b.h*m),cx1=Math.min(1,b.x+b.w*(1+m)),cy1=Math.min(1,b.y+b.h*(1+m));
@@ -1510,7 +1511,7 @@ function findBox(bmp,nat){ // procura, na foto grande, o pedaço que estava dent
   if(best.s<0)return null;
   const fx=best.ox/PW,fy=best.oy/PH,fw=best.tw/PW,fh=best.th/PH,sx=fw/(cx1-cx0),sy=fh/(cy1-cy0);
   return {x:fx+(b.x-cx0)*sx,y:fy+(b.y-cy0)*sy,w:b.w*sx,h:b.h*sy,s:best.s}}
-$('lvNat').addEventListener('change',async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;const nat=LV.nat;LV.nat=null;
+$('lvNat').addEventListener('change',async e=>{LV.natOpen=false;const f=e.target.files[0];e.target.value='';if(!f){if(!$('live').classList.contains('hide'))startStream(true).catch(()=>{});return}const nat=LV.nat;LV.nat=null;
   if(!nat){closeLive();loadFile(f);return}
   stopStream();busy('A recortar no sítio certo…');
   try{const buf=await f.arrayBuffer(),bmp=await createImageBitmap(new Blob([buf],{type:f.type||'image/jpeg'}));
@@ -1593,10 +1594,11 @@ async function levelOn(on){LV.level=on;$('lvLvB').setAttribute('aria-pressed',on
   addEventListener('devicemotion',onMotion)}
 $('lvLvB').addEventListener('click',()=>levelOn(!LV.level));
 
-document.addEventListener('visibilitychange',()=>{if(document.hidden&&LV.stream)stopStream();else if(!document.hidden&&!$('live').classList.contains('hide'))startStream().catch(()=>{})});
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&LV.stream)stopStream();else if(!document.hidden&&!$('live').classList.contains('hide')){
+  if(LV.natOpen){setTimeout(()=>{if(LV.natOpen&&!$('live').classList.contains('hide')){LV.natOpen=false;startStream(true).catch(()=>{})}},2500);return}startStream().catch(()=>{})}});
 
 if(!window.claude&&'serviceWorker' in navigator&&location.protocol==='https:'){navigator.serviceWorker.register('sw.js',{updateViaCache:'none'}).then(r=>r.update()).catch(()=>{});
-  let rl=false;navigator.serviceWorker.addEventListener('controllerchange',()=>{if(rl||sessionStorage.getItem('mira-rl'))return;rl=true;try{sessionStorage.setItem('mira-rl','1')}catch(e){}location.reload()})}
+}
 if(!window.claude&&!(navigator.standalone||matchMedia('(display-mode: standalone)').matches)&&/iPhone|iPad/.test(navigator.userAgent))$('installTip').classList.remove('hide');
 /* ================= v4: navegação, fotos por dia, álbuns, sítios, Pede à Mira ================= */
 function dayName(t){const d=new Date(t),n=new Date(),y=new Date(Date.now()-864e5);if(d.toDateString()===n.toDateString())return 'Hoje';if(d.toDateString()===y.toDateString())return 'Ontem';
