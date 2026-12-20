@@ -77,9 +77,12 @@ header{display:flex;align-items:center;justify-content:space-between;padding:12p
 input[type=range]{width:100%;accent-color:var(--acc);height:32px}
 .row{display:flex;flex-wrap:wrap;gap:8px}
 .save{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
-.dlg{position:fixed;inset:0;background:rgba(0,0,0,.85);display:grid;place-items:center;padding:20px;z-index:9}
+.dlg{position:fixed;inset:0;background:rgba(0,0,0,.9);display:grid;place-items:start center;padding:calc(64px + env(safe-area-inset-top)) 16px calc(24px + env(safe-area-inset-bottom));z-index:40;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain}
+.dlg.hide{display:none}
+#dlgClose{position:fixed;top:calc(12px + env(safe-area-inset-top));right:14px;width:44px;height:44px;border-radius:50%;padding:0;font-size:20px;z-index:41;background:rgba(40,40,44,.9);color:#fff;border:1px solid rgba(255,255,255,.2)}
 .dlg .in{max-width:560px;width:100%;display:grid;gap:12px;text-align:center}
-.dlg img{max-width:100%;max-height:70vh;border-radius:8px;margin:0 auto;display:block}
+.dlg #dlgImg{max-width:100%;max-height:55vh;border-radius:8px;margin:0 auto;display:block}
+.dlg .map img{max-width:none;max-height:none;border-radius:0;margin:0;display:block}
 .busy{position:fixed;inset:0;display:grid;place-items:center;background:rgba(0,0,0,.6);z-index:8;font-weight:600}
 .busy span{background:var(--panel);padding:14px 20px;border-radius:14px;border:1px solid var(--line)}
 @media(prefers-reduced-motion:no-preference){.box{transition:box-shadow .2s}}
@@ -307,7 +310,7 @@ body.fs #tabbar,body.sub #tabbar{display:none}
   <button type="button" data-v="video" aria-current="false"><svg viewBox="0 0 24 24"><rect x="3" y="6" width="13" height="12" rx="3"/><path d="M16 10l5-3v10l-5-3z"/></svg>Vídeo</button>
 </nav>
 
-<div class="dlg hide" id="dlg"><div class="in"><img id="dlgImg" alt="Foto final"><video id="dlgVid" class="hide" controls playsinline style="max-width:100%;max-height:70vh;border-radius:8px;margin:0 auto"></video><p id="dlgMsg">No iPhone, toca longo na imagem e escolhe “Guardar na Fototeca”. No Mac, clica com o botão direito e “Guardar imagem”.</p><button id="dlgX" type="button">Fechar</button></div></div>
+<div class="dlg hide" id="dlg"><button id="dlgClose" type="button" aria-label="Fechar">✕</button><div class="in"><img id="dlgImg" alt="Foto final"><video id="dlgVid" class="hide" controls playsinline style="max-width:100%;max-height:70vh;border-radius:8px;margin:0 auto"></video><p id="dlgMsg">No iPhone, toca longo na imagem e escolhe “Guardar na Fototeca”. No Mac, clica com o botão direito e “Guardar imagem”.</p><button id="dlgX" type="button">Fechar</button></div></div>
 <div class="busy hide" id="busy"><span id="busyTxt">A trabalhar…</span></div>
 
 <script>
@@ -404,6 +407,10 @@ $('back').addEventListener('click',()=>{const v=VIEWS.find(x=>!$(x).classList.co
 function busy(t){$('busy').classList.toggle('hide',!t);if(t)$('busyTxt').textContent=t}
 function alertBox(t){$('dlgImg').classList.add('hide');$('dlgVid').classList.add('hide');$('dlgMsg').textContent=t;$('dlg').classList.remove('hide')}
 $('dlgX').addEventListener('click',()=>{$('dlg').classList.add('hide');$('dlgVid').pause()});
+$('dlgClose').addEventListener('click',()=>$('dlgX').click());
+$('dlg').addEventListener('click',e=>{if(e.target===$('dlg'))$('dlgX').click()});
+(()=>{let y0=null;const d=$('dlg');d.addEventListener('touchstart',e=>{y0=d.scrollTop<=0?e.touches[0].clientY:null},{passive:true});
+  d.addEventListener('touchend',e=>{if(y0!=null&&e.changedTouches[0].clientY-y0>110)$('dlgX').click();y0=null},{passive:true})})();
 
 /* ---------- análise da cena ---------- */
 // mapa de saliência: cor distinta (tipo "frequency-tuned") + detalhe (arestas), numa versão pequena da imagem
@@ -1061,7 +1068,7 @@ async function deliver(blob,name){
 async function shareFile(blob,name){try{const f=new File([blob],name,{type:blob.type||'image/jpeg'});if(!window.claude&&navigator.canShare&&navigator.canShare({files:[f]})){await navigator.share({files:[f]});return true}}catch(e){if(e&&e.name==='AbortError')return true}return false}
 function stamp(){const d=new Date(),p=n=>String(n).padStart(2,'0');return `${d.getFullYear()}${p(d.getMonth()+1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`}
 let toastT=0;
-function toast(t){if(!t)return;let el=$('toast');if(!el){el=document.createElement('div');el.id='toast';el.style.cssText='position:fixed;left:50%;bottom:calc(20px + env(safe-area-inset-bottom));transform:translateX(-50%);background:var(--ink);color:#111;padding:10px 16px;border-radius:99px;font-weight:600;z-index:10;font-size:14px';document.body.append(el)}
+function toast(t){if(!t)return;let el=$('toast');if(!el){el=document.createElement('div');el.id='toast';el.style.cssText='position:fixed;left:50%;bottom:calc(20px + env(safe-area-inset-bottom));transform:translateX(-50%);background:var(--ink);color:#111;padding:10px 16px;border-radius:99px;font-weight:600;z-index:50;font-size:14px';document.body.append(el)}
   el.textContent=t;el.classList.remove('hide');clearTimeout(toastT);toastT=setTimeout(()=>el.classList.add('hide'),2200)}
 function pickMime(){const l=['video/mp4;codecs=avc1','video/mp4','video/webm;codecs=vp9,opus','video/webm'];
   if(!window.MediaRecorder)return null;for(const m of l)if(MediaRecorder.isTypeSupported(m))return m;return ''}
@@ -1635,7 +1642,7 @@ function mapHtml(g){const z=14,n=2**z,fx=(g.lon+180)/360*n,lr=g.lat*Math.PI/180,
   const tx=Math.floor(fx),ty=Math.floor(fy),W=320,H=170,px=W/2-(fx-tx+1)*256,py=H/2-(fy-ty+1)*256;let t='';
   for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++)t+=`<img alt="" src="https://tile.openstreetmap.org/${z}/${tx+dx}/${ty+dy}.png" style="position:absolute;left:${px+(dx+1)*256}px;top:${py+(dy+1)*256}px;width:256px;height:256px">`;
   return `<a class="map" href="https://maps.apple.com/?ll=${g.lat.toFixed(5)},${g.lon.toFixed(5)}&q=Foto" target="_blank" rel="noopener" aria-label="Abrir no Mapas"><div style="position:relative;width:${W}px;height:${H}px">${t}<span class="pin"></span></div><small>© OpenStreetMap</small></a>`}
-async function showGeo(f){let el=$('dlgGeo');if(!el){el=document.createElement('div');el.id='dlgGeo';$('dlgMsg').after(el)}
+async function showGeo(f){let el=$('dlgGeo');if(!el){el=document.createElement('div');el.id='dlgGeo';($('dlgRow')||$('dlgMsg')).after(el)}
   if(!f||!f.geo){el.innerHTML='<p class="small">Esta foto não tem localização. Para as próximas, liga “Guardar o sítio de cada foto” em Álbuns.</p>';return}
   el.innerHTML=`<p class="place">📍 <span>A procurar o sítio…</span></p>${mapHtml(f.geo)}`;const n=await placeName(f.geo);
   const s=el.querySelector('.place span');if(s)s.textContent=n||`${f.geo.lat.toFixed(4)}, ${f.geo.lon.toFixed(4)}`}
